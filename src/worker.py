@@ -196,11 +196,20 @@ class Worker:
         send = self._ops(channel).send
         for original, r in zip(replies, out):
             try:
-                send(to, r)
+                wa_msg_id = send(to, r)
+                if wa_msg_id:
+                    self._set_message_id(to, str(original), wa_msg_id)
             except Exception as e:  # noqa: BLE001
                 log.error("send to %s via %s failed: %s", to, channel, e)
                 self._mark_undelivered(to, str(original), str(e))
         return out
+
+    def _set_message_id(self, shop_id: str, body: str, wa_message_id: str) -> None:
+        with self.lock:
+            self.conn.execute("""UPDATE message SET wa_message_id=? WHERE id = (
+                                   SELECT id FROM message WHERE shop_id=? AND direction='out' AND body=?
+                                   AND wa_message_id IS NULL ORDER BY id DESC LIMIT 1)""",
+                              (wa_message_id, shop_id, body))
 
     def _mark_undelivered(self, shop_id: str, body: str, error: str) -> None:
         """The console must not show a reply the owner never got."""

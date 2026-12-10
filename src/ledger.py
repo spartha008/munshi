@@ -21,6 +21,7 @@ class Batch:
     unit_cost: float
     days_to_expiry: float | None = None
     at_risk_units: float = 0.0
+    estimated_expiry: bool = False
 
     @property
     def rupees_at_risk(self) -> float:
@@ -146,12 +147,25 @@ def item_state(conn, shop_id: str, item: dict, now: datetime | None = None) -> I
     # --- batches: what is left is the newest stock (oldest sells first) -----
     batches: list[Batch] = []
     left = on_hand
+    shelf_days = int(item["shelf_life_days"] or 0)
     for p in sorted(buys, key=lambda p: p["_t"], reverse=True):
         if left <= 0.0001:
             break
         units = min(p["_units"], left)
-        batches.append(Batch(p["id"], p["_t"], parse_expiry(p["expiry"]), units,
-                             p["unit_price"] or item["unit_cost"]))
+        exp = parse_expiry(p["expiry"])
+        estimated = False
+        if exp is None and shelf_days > 0:
+            est_exp = (p["_t"] + timedelta(days=shelf_days)).date()
+            est_days = (est_exp - now.date()).days
+            # Fallback for bills without printed expiry when a short-shelf-life item sits longer than its cover window.
+            cover_est = rules.days_of_cover(on_hand, velocity)
+            if shelf_days <= 180 and (
+                (velocity > 0 and cover_est > est_days) or (velocity <= 0 and est_days <= 30)
+            ):
+                exp = est_exp
+                estimated = True
+        batches.append(Batch(p["id"], p["_t"], exp, units,
+                             p["unit_price"] or item["unit_cost"], estimated_expiry=estimated))
         left -= units
     if left > 0.0001:  # opening stock from before the first bill we saw
         batches.append(Batch(0, start, None, left, item["unit_cost"]))

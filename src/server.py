@@ -20,6 +20,7 @@ import re
 import secrets
 import threading
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl
 
@@ -256,12 +257,21 @@ def admin_shop(shop_id: str):
         orders = rows(c, "SELECT * FROM orders WHERE shop_id=? ORDER BY order_id DESC LIMIT 5", shop_id)
         for o in orders:
             o["lines"] = ordering.order_lines(c, o["order_id"])
+        today_str = clock.today().isoformat()
+        week_ago = db.iso(clock.now() - timedelta(days=7))
+        upi_today = row(c, "SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM upi_sale "
+                           "WHERE shop_id=? AND substr(received_at,1,10)=?", shop_id, today_str)
+        upi_week = row(c, "SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM upi_sale "
+                          "WHERE shop_id=? AND received_at>=?", shop_id, week_ago)
         return {
             "now": clock.now().isoformat(),
             "shop": shop,
             "distributor": row(c, "SELECT * FROM distributor WHERE distributor_id=?", shop["distributor_id"])
                            if shop["distributor_id"] else None,
+            "distributors": rows(c, "SELECT * FROM distributor WHERE shop_id=? ORDER BY distributor_id", shop_id),
             "budget": b,
+            "upi": {"today_count": upi_today["n"], "today_total": round(upi_today["total"]),
+                    "week_count": upi_week["n"], "week_total": round(upi_week["total"])},
             "kpis": insights.shop_kpis(c, shop_id),
             "messages": rows(c, "SELECT * FROM message WHERE shop_id=? ORDER BY id DESC LIMIT 200", shop_id)[::-1],
             "ledger": [{"sku_id": s.sku_id, "name": s.name, "category": s.category,

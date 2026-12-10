@@ -22,11 +22,11 @@ Inventory apps also need the owner to type in every sale, which is why they die 
 
 ## What Munshi does
 
-- Reads what the shop already produces: distributor bill photos, UPI payment SMS alerts the owner forwards, and a 30-second voice shelf check in Kannada, Hindi or English.
+- Reads what the shop already produces: distributor bill photos, UPI payment SMS alerts the owner forwards (amounts only, updating tracked cash when set), and a 30-second voice shelf check in Kannada, Hindi or English.
 - Maintains a stock ledger per item: velocity, days of cover, expiry risk in rupees.
 - On the morning the salesman is due, proposes an order capped at the cash budget the owner sets, adjusted for expected udhaar collections.
-- Evaluates every scheme against real velocity and refuses the ones that lock up cash, or proposes splitting the lot with a neighbouring shop.
-- Flags stock that will expire before it sells, with an action: move to the counter, bundle, or return to the distributor before the return window closes.
+- Evaluates every scheme against real velocity (including schemes spotted on bills) and refuses the ones that lock up cash, or proposes splitting the lot with a neighbouring shop.
+- Flags stock that will expire before it sells (with an estimated `received_on + shelf_life_days` fallback when bills omit expiry dates on short/medium shelf-life items, or dates told on WhatsApp), with an action: move to the counter, bundle, or return to the distributor before the return window closes.
 - Forecasts festival demand from a regional festival calendar and category uplifts, with a confidence band on every number, and adds the extra to the order for festival week. A new shop's sales rates come from nearby Munshi shops until its own history builds up.
 - **Acts only after the owner replies OK.**
 
@@ -142,7 +142,7 @@ erDiagram
 | Entity | Fields | Notes |
 |---|---|---|
 | **Shop** | `shop_id` (the owner's WhatsApp number), `language`, `cash_budget`, `cash_on_hand`, `commitments`, `locality`, `salesman_day`, `distributor_id` | One row per kirana, created on its first WhatsApp message; `cash_budget` is set and changed only by the owner. One main distributor per shop for now |
-| **Distributor** | `distributor_id`, `shop_id`, `name`, `phone`, `return_days_before_expiry` | Where approved orders go; the return window drives expiry reminders (default 15 days before expiry) |
+| **Distributor** | `distributor_id`, `shop_id`, `name`, `phone`, `return_days_before_expiry` | Where approved orders go; additional distributors seen on bills are preserved while keeping the shop's primary distributor; the return window drives expiry reminders (default 15 days before expiry) |
 | **Item** | `sku_id`, `shop_id`, `canonical_name`, `pack_size`, `category`, `shelf_life_days`, `unit_cost`, `mrp`, `case_qty` | Shared catalogue of 23 common SKUs (`data/catalogue.csv`, `shop_id` empty) plus items learned from each shop's bills (`shop_id` set). Margin is `mrp − unit_cost` |
 | **Alias** | `shop_id`, `phrase`, `sku_id`, `confidence`, `last_confirmed` | Per-shop vocabulary: "biscuit chhota" → Parle-G ₹5 pack. Grows with every bill and voice note |
 | **Bill** | `bill_id`, `shop_id`, `distributor`, `bill_date`, `bill_total`, `lines_total`, `reconciled` | One row per bill photo |
@@ -251,7 +251,7 @@ Rules:
 | 2–6 | Three yes/no questions a day. Velocity and the expiry picture fill in | ~1 minute a day |
 | 7 | First order proposed within budget and approved. First expiry rescue | ~3 minutes |
 
-KPIs: rupees of expiring stock caught · stockouts avoided on the top-20 items · minutes per order. All three are measured per shop in the operator console.
+KPIs: rupees of expiring stock caught · stockouts avoided on the top-20 items · minutes per order. All three are measured per shop in the operator console (`/admin`), alongside UPI inflows, delivery status per message, and the `Area demand` (`k ≥ 3`) report.
 
 ## Using Munshi on WhatsApp
 
@@ -266,7 +266,8 @@ KPIs: rupees of expiring stock caught · stockouts avoided on the top-20 items �
 | Type | Does |
 |---|---|
 | `order` | This week's order now |
-| `expiry` · `stock` | Stock that will expire before it sells · lowest cover first |
+| `expiry` · `stock` | Stock that will expire before it sells (including estimated shelf-life risks) · lowest cover first |
+| `expiry juice 25 dec` · `atta expires 15 jan` | Record or update an item's expiry date on its latest batch |
 | `scheme namkeen 12+1` | Take, skip or share a salesman's offer |
 | `udhaar Ramesh 500` · `Ramesh paid 300` · `udhaar` | Customer credit, which feeds the budget |
 | `cash 3800` · `budget 5000` · `dues 400` | Cash in the galla · order cap · bills to pay this week |
@@ -326,7 +327,8 @@ munshi/
 ├── scripts/
 │   └── send_test_message.py   # post a signed test message to a local server
 └── tests/
-    └── test_rules.py      # the worked scheme example is the first test
+    ├── test_rules.py         # the worked scheme example is the first test
+    └── test_improvements.py  # edit pricing, delivery tracking, bill schemes, UPI, expiry fallback
 ```
 
 ## Run and deploy

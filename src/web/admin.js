@@ -60,7 +60,8 @@ function bubble(m) {
   let inner = esc(m.body);
   if (m.kind === "image" && m.media_path) inner = `<img src="/admin/media/${esc(m.media_path)}" alt="Bill photo">` + (m.body !== "[bill photo]" ? esc(m.body) : "");
   if (m.kind === "voice") inner = `<span class="tag">🎤 Voice note (transcribed)</span><span class="transcript">“${esc(m.body)}”</span>`;
-  return `<div class="msg ${side}">${inner}<time>${hhmm(m.created_at)}</time></div>`;
+  if (m.delivery) inner += `<span class="delivery-err">⚠ ${esc(m.delivery)}</span>`;
+  return `<div class="msg ${side}${m.delivery ? " failed" : ""}">${inner}<time>${hhmm(m.created_at)}</time></div>`;
 }
 
 function renderChat() {
@@ -111,7 +112,8 @@ function renderOrders() {
     <div class="card"><div class="v">${b.cash_on_hand == null ? "–" : rupee(b.cash_on_hand)}</div><div class="l">cash told</div></div>
     <div class="card"><div class="v">+${rupee(b.expected_udhaar)}</div><div class="l">udhaar likely back</div></div>
     <div class="card"><div class="v">−${rupee(b.commitments)}</div><div class="l">dues</div></div>
-    <div class="card"><div class="v">${rupee(b.cap)}</div><div class="l">this week's limit</div></div></div>` : "";
+    <div class="card"><div class="v">${rupee(b.cap)}</div><div class="l">this week's limit</div></div>
+    ${S.upi ? `<div class="card"><div class="v">${rupee(S.upi.today_total)}</div><div class="l">UPI today (${S.upi.today_count} · 7d ${rupee(S.upi.week_total)})</div></div>` : ""}</div>` : "";
   if (!o) html += `<p class="empty">No orders yet.</p>`;
   else {
     const at = stages.indexOf(o.status);
@@ -130,7 +132,7 @@ function renderOrders() {
 function renderExpiry() {
   const e = S.expiry;
   $("#pane-expiry").innerHTML = (e.length ? `<table><thead><tr><th>Item</th><th class="num">At risk</th><th>Expires</th><th class="num">₹</th><th>Action</th></tr></thead><tbody>
-    ${e.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${num(r.at_risk_units, 0)} of ${num(r.units, 0)}</td><td>${esc(r.expiry)} (${r.days_to_expiry} d)</td><td class="num risk">${rupee(r.rupees_at_risk)}</td><td>${esc(r.text)}</td></tr>`).join("")}</tbody></table>`
+    ${e.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${num(r.at_risk_units, 0)} of ${num(r.units, 0)}</td><td>${esc(r.expiry)} (${r.days_to_expiry} d)${r.estimated ? ' <span class="pill">estimated</span>' : ''}</td><td class="num risk">${rupee(r.rupees_at_risk)}</td><td>${esc(r.text)}</td></tr>`).join("")}</tbody></table>`
     : `<p class="empty">Nothing at risk.</p>`) +
     `<h3>Reminders</h3>` + (S.reminders.length ? `<table><tbody>${S.reminders.map((r) => `<tr><td>${esc(r.due_on)}</td><td>${esc(r.reason)}</td><td><span class="pill">${esc(r.status)}</span></td></tr>`).join("")}</tbody></table>` : `<p class="empty">None.</p>`);
 }
@@ -145,11 +147,25 @@ function renderMemory() {
     ${S.aliases.length ? `<table><thead><tr><th>Phrase</th><th>Item</th><th>From</th><th>When</th></tr></thead><tbody>${S.aliases.map((a) => `<tr><td><code>${esc(a.phrase)}</code></td><td>${esc(a.name)}</td><td>${esc(a.source)}</td><td>${esc(when(a.last_confirmed))}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">Empty — it grows with every bill and voice note.</p>`}`;
 }
 
+async function loadDemand() {
+  const d = await api("/admin/api/demand-report");
+  const rows = d.rows || [];
+  $("#pane-demand").innerHTML = rows.length ? `
+    <p class="empty">Anonymised next-week demand by locality, shown only where at least ${d.min_shops} onboarded shops stock an item. <a href="/admin/demand-report.csv">Download CSV</a></p>
+    <table><thead><tr><th>Locality</th><th>Category</th><th>Item</th><th class="num">Shops</th><th class="num">Next week</th><th class="num">Range</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td>${esc(r.locality)}</td><td>${esc(r.category)}</td><td>${esc(r.item)}</td>
+      <td class="num">${r.shops}</td><td class="num">${num(r.next_week_units, 0)}</td>
+      <td class="num">${num(r.low, 0)}–${num(r.high, 0)}</td></tr>`).join("")}
+    </tbody></table>` : `<p class="empty">No area demand rows yet — at least ${d.min_shops} onboarded shops in the same locality must stock an item before it appears here.</p>`;
+}
+
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => {
   $$(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
   $$(".pane").forEach((p) => p.classList.toggle("active", p.id === "pane-" + b.dataset.tab));
+  if (b.dataset.tab === "demand") loadDemand().catch(() => {});
 }));
-$("#reload").addEventListener("click", async () => { await loadShops(); if (current) await selectShop(current); });
+$("#reload").addEventListener("click", async () => { await loadShops(); if (current) await selectShop(current); await loadDemand(); });
 
 loadShops().catch((e) => { $("#shopList").innerHTML = `<li class="empty">Couldn't load: ${esc(e.message)}</li>`; });
-setInterval(() => { loadShops(); if (current) selectShop(current); }, 15000);
+loadDemand().catch(() => {});
+setInterval(() => { loadShops(); if (current) selectShop(current); loadDemand().catch(() => {}); }, 15000);

@@ -9,7 +9,7 @@ import hashlib
 import math
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from . import channels, clock, forecast, ledger, trace
 from .db import iso, row, rows
@@ -194,6 +194,10 @@ def _route(conn, shop_id: str, msg: Inbound) -> list:
         return on_settings(conn, shop_id)
     if low in {"expiry", "expiry risk", "risk", "returns"}:
         return on_expiry(conn, shop_id)
+    m = (re.match(r"^(?:expiry|exp)\s+(.+?)\s+(?:on\s+)?(\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}(?:\s+\d{2,4})?|[a-z]{3,9}\s+\d{1,4}(?:\s+\d{2,4})?|\d{4}-\d{2}(?:-\d{2})?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)$", low)
+         or re.match(r"^(.+?)\s+(?:expires?|expiry|exp)\s+(?:on\s+)?(.+)$", low))
+    if m:
+        return on_set_expiry(conn, shop_id, m.group(1), m.group(2))
     if low in {"stock", "low stock", "what's low", "kam"}:
         return on_stock(conn, shop_id)
     m = re.match(r"^(festival|christmas|new year|sankranti|ugadi|eid|varamahalakshmi|ganesha|dasara|deepavali|diwali)"
@@ -224,6 +228,87 @@ def _r(x: float) -> str:
 
 def _d(s: str) -> str:
     return datetime.fromisoformat(s[:10]).strftime("%d %b").lstrip("0")
+
+
+def _expiry_label(r: dict) -> str:
+    when = _d(r["expiry"])
+    return f"~{when} (estimated)" if r.get("estimated") else when
+
+
+_MONTHS = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3, "apr": 4, "april": 4,
+    "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7, "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9, "oct": 10, "october": 10, "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+
+def _smart_year_date(m: int, d: int, today: date) -> date | None:
+    for y in (today.year, today.year + 1):
+        try:
+            cand = date(y, m, d)
+        except ValueError:
+            return None
+        if y == today.year and cand < today - timedelta(days=7):
+            continue
+        return cand
+    return None
+
+
+def _parse_owner_date(text: str, today: date | None = None) -> str | None:
+    """Parse '25 dec', '15 jan 2027', '12/26', '25/12/2026', '2026-12-25' into YYYY-MM-DD or YYYY-MM."""
+    today = today or clock.today()
+    s = re.sub(r"\b(\d{1,2})(?:st|nd|rd|th)\b", r"\1", text.strip().lower()).strip(".,")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        try:
+            date.fromisoformat(s)
+            return s
+        except ValueError:
+            return None
+    if re.fullmatch(r"\d{4}-\d{2}", s):
+        y, m = int(s[:4]), int(s[5:7])
+        return s if 1 <= m <= 12 else None
+    m_num = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?", s)
+    if m_num:
+        a, b, c = int(m_num.group(1)), int(m_num.group(2)), m_num.group(3)
+        if c is not None:
+            y = int(c) + (2000 if len(c) == 2 else 0)
+            try:
+                return date(y, b, a).isoformat()
+            except ValueError:
+                return None
+        if 1 <= a <= 12 and b >= 24:  # MM/YY printed on packs
+            return f"{2000 + b:04d}-{a:02d}"
+        if 1 <= a <= 12 and b >= 2024:  # MM/YYYY
+            return f"{b:04d}-{a:02d}"
+        cand = _smart_year_date(b, a, today)
+        return cand.isoformat() if cand else None
+    m_dmy = re.fullmatch(r"(\d{1,2})\s+([a-z]+)(?:\s+(\d{2,4}))?", s)
+    if m_dmy and m_dmy.group(2) in _MONTHS:
+        d, mo, y_s = int(m_dmy.group(1)), _MONTHS[m_dmy.group(2)], m_dmy.group(3)
+        if y_s:
+            y = int(y_s) + (2000 if len(y_s) == 2 else 0)
+            try:
+                return date(y, mo, d).isoformat()
+            except ValueError:
+                return None
+        cand = _smart_year_date(mo, d, today)
+        return cand.isoformat() if cand else None
+    m_mdy = re.fullmatch(r"([a-z]+)\s+(\d{1,4})(?:\s+(\d{2,4}))?", s)
+    if m_mdy and m_mdy.group(1) in _MONTHS:
+        mo, n, y_s = _MONTHS[m_mdy.group(1)], int(m_mdy.group(2)), m_mdy.group(3)
+        if y_s is None and n >= 24:
+            y = n + (2000 if n < 100 else 0)
+            return f"{y:04d}-{mo:02d}"
+        if y_s:
+            y = int(y_s) + (2000 if len(y_s) == 2 else 0)
+            try:
+                return date(y, mo, n).isoformat()
+            except ValueError:
+                return None
+        cand = _smart_year_date(mo, n, today)
+        return cand.isoformat() if cand else None
+    return None
 
 
 def _cover_text(cover: float) -> str:
@@ -279,7 +364,7 @@ def on_bill(conn, shop_id: str, msg: Inbound) -> list:
                         msg.media_path, digest, iso(now)))
     bill_id = cur.lastrowid
 
-    events, pending, new_items = [], [], []
+    events, pending, new_items, bill_schemes = [], [], [], []
     for it in data.get("items", []):
         if not it.get("name") or not it.get("qty"):
             continue
@@ -293,7 +378,10 @@ def on_bill(conn, shop_id: str, msg: Inbound) -> list:
         free = 0
         m = re.match(r"^\s*(\d+)\s*\+\s*(\d+)\s*$", it.get("scheme") or "")
         if m and int(m.group(1)):
-            free = (int(it["qty"]) // int(m.group(1))) * int(m.group(2))
+            buy_n, free_m = int(m.group(1)), int(m.group(2))
+            free = (int(it["qty"]) // buy_n) * free_m
+            if sku and free_m > 0:
+                bill_schemes.append((sku, buy_n, free_m))
         events.append({"type": "purchase", "bill_id": bill_id, "sku_id": sku, "printed_name": it["name"],
                        "qty": it["qty"], "free_qty": free, "unit_price": it.get("unit_price"),
                        "batch": it.get("batch"), "expiry": it.get("expiry"), "scheme_terms": it.get("scheme"),
@@ -301,7 +389,15 @@ def on_bill(conn, shop_id: str, msg: Inbound) -> list:
         if sku and it.get("mrp"):
             conn.execute("UPDATE item SET mrp=? WHERE sku_id=? AND shop_id=?", (it["mrp"], sku, shop_id))
     update_stock(conn, shop_id, events)
-    _remember_distributor(conn, shop_id, data.get("distributor"))
+    dist_id = _remember_distributor(conn, shop_id, data.get("distributor"))
+
+    scheme_notes = []
+    for sku, buy_n, free_m in bill_schemes:
+        res = _record_bill_scheme(conn, shop_id, dist_id, sku, buy_n, free_m, received)
+        if res and res["verdict"].verdict in ("SKIP", "POOL"):
+            v = res["verdict"]
+            tag = "skip next time" if v.verdict == "SKIP" else "consider splitting"
+            scheme_notes.append(f"• {_short(res['name'])} {buy_n}+{free_m} ({tag}): {v.reason}.")
 
     near = recent_bill_lines_expiring(conn, bill_id, within_days=20)
     n = len(events)
@@ -319,10 +415,12 @@ def on_bill(conn, shop_id: str, msg: Inbound) -> list:
 
     risks = [r for r in score_expiry(conn, shop_id) if r["days_to_expiry"] <= 30]
     if risks:
-        lines = [f"• {_short(r['name'])}: {r['at_risk_units']:.0f} won't sell before {_d(r['expiry'])} "
+        lines = [f"• {_short(r['name'])}: {r['at_risk_units']:.0f} won't sell before {_expiry_label(r)} "
                  f"({_r(r['rupees_at_risk'])}) → {r['text']}" for r in risks]
         replies.append(f"{_r(sum(r['rupees_at_risk'] for r in risks))} may expire on the shelf:\n" + "\n".join(lines))
         _schedule_returns(conn, shop_id, risks, data.get("distributor") or "the distributor")
+    if scheme_notes:
+        replies.append("Scheme watch on this bill:\n" + "\n".join(scheme_notes))
 
     asked = None
     if not data.get("reconciled") and data.get("bill_total"):
@@ -356,11 +454,40 @@ def _schedule_returns(conn, shop_id: str, risks: list[dict], distributor: str) -
     return out
 
 
-def _remember_distributor(conn, shop_id: str, name: str | None) -> None:
+def _remember_distributor(conn, shop_id: str, name: str | None) -> int | None:
+    if not name or not name.strip():
+        return None
+    clean = name.strip()
     shop = row(conn, "SELECT * FROM shop WHERE shop_id=?", shop_id)
-    if name and not shop["distributor_id"]:
-        cur = conn.execute("INSERT INTO distributor (shop_id, name) VALUES (?,?)", (shop_id, name))
-        conn.execute("UPDATE shop SET distributor_id=? WHERE shop_id=?", (cur.lastrowid, shop_id))
+    existing = row(conn, "SELECT distributor_id FROM distributor WHERE shop_id=? AND lower(trim(name))=?",
+                   shop_id, clean.lower())
+    if existing:
+        dist_id = existing["distributor_id"]
+    else:
+        cur = conn.execute("INSERT INTO distributor (shop_id, name) VALUES (?,?)", (shop_id, clean))
+        dist_id = cur.lastrowid
+    if shop and not shop["distributor_id"]:
+        conn.execute("UPDATE shop SET distributor_id=? WHERE shop_id=?", (dist_id, shop_id))
+    return dist_id
+
+
+def _record_bill_scheme(conn, shop_id: str, dist_id: int | None, sku_id: str,
+                        buy_n: int, free_m: int, offered_on: str) -> dict | None:
+    """Record a scheme seen on a bill so 14-day sell-through learning and warnings cover it too."""
+    if buy_n <= 0 or free_m <= 0:
+        return None
+    existing = row(conn, """SELECT scheme_id FROM scheme WHERE shop_id=? AND sku_id=? AND buy_n=? AND free_m=?
+                            AND offered_on=? LIMIT 1""", shop_id, sku_id, buy_n, free_m, offered_on)
+    if existing:
+        return None
+    cur = conn.execute("""INSERT INTO scheme (shop_id, distributor_id, sku_id, buy_n, free_m, offered_on)
+                          VALUES (?,?,?,?,?,?)""", (shop_id, dist_id, sku_id, buy_n, free_m, offered_on))
+    sc = row(conn, "SELECT * FROM scheme WHERE scheme_id=?", cur.lastrowid)
+    s = ledger.item_state(conn, shop_id, ledger.item_by_sku(conn, sku_id))
+    if s.velocity > 0:
+        v = ordering.evaluate_scheme(conn, shop_id, sc, s)
+        return {"name": s.name, "buy_n": buy_n, "free_m": free_m, "verdict": v}
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -437,9 +564,18 @@ def _merge_learned_item(conn, shop_id: str, learned_sku: str, target_sku: str) -
 
 def _confirm_bill_alias(conn, shop_id: str, printed: str, sku_id: str) -> str:
     learn_alias(conn, shop_id, printed, sku_id, "bill")
+    pending_rows = rows(conn, """SELECT p.*, b.distributor FROM purchase p LEFT JOIN bill b ON b.bill_id=p.bill_id
+                                 WHERE p.shop_id=? AND p.status='pending' AND lower(p.printed_name)=?""",
+                        shop_id, printed.lower())
     conn.execute("UPDATE purchase SET sku_id=?, status='ok' WHERE shop_id=? AND status='pending' "
                  "AND lower(printed_name)=?", (sku_id, shop_id, printed.lower()))
     update_stock(conn, shop_id, [])
+    shop = row(conn, "SELECT distributor_id FROM shop WHERE shop_id=?", shop_id)
+    for p in pending_rows:
+        m = re.match(r"^\s*(\d+)\s*\+\s*(\d+)\s*$", p.get("scheme_terms") or "")
+        if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
+            dist_id = _remember_distributor(conn, shop_id, p.get("distributor")) or (shop and shop["distributor_id"])
+            _record_bill_scheme(conn, shop_id, dist_id, sku_id, int(m.group(1)), int(m.group(2)), p["received_on"])
     item = ledger.item_by_sku(conn, sku_id)
     return f"Saved: '{printed}' = {item['canonical_name']}. Counted in stock, and I won't ask again."
 
@@ -493,6 +629,12 @@ def on_answer(conn, shop_id: str, q: dict, yn: str) -> list:
                         "Buy only what you'll sell, or skip the scheme.", channel=other.get("channel"))
                 except Exception as e:  # noqa: BLE001
                     trace.log("pool_notify.failed", {"to": "requesting shop"}, {"error": str(e)})
+    elif q["kind"] == "expiry_alias":
+        if yn == "yes" and p.get("guess"):
+            learn_alias(conn, shop_id, p["phrase"], p["guess"], "text")
+            replies += _apply_expiry(conn, shop_id, p["guess"], p["expiry"])
+        else:
+            replies.append("Okay, ignored. Say it with the brand name, e.g. \"expiry real juice 25 dec\".")
     elif q["kind"] == "bill_total":
         if yn == "yes":
             conn.execute("UPDATE bill SET reconciled=1 WHERE bill_id=?", (p["bill_id"],))
@@ -650,11 +792,17 @@ def on_upi(conn, shop_id: str, text: str) -> list:
                 "Forward the SMS you get when a customer pays you, and I'll count those."]
     conn.execute("INSERT INTO upi_sale (shop_id, amount, received_at, raw) VALUES (?,?,?,?)",
                  (shop_id, amount, iso(clock.now()), None))  # amounts only, never sender names
+    shop = row(conn, "SELECT cash_on_hand FROM shop WHERE shop_id=?", shop_id)
+    cash_note = ""
+    if shop and shop["cash_on_hand"] is not None:
+        new_cash = shop["cash_on_hand"] + amount
+        conn.execute("UPDATE shop SET cash_on_hand=? WHERE shop_id=?", (new_cash, shop_id))
+        cash_note = f" Cash + UPI now: {_r(new_cash)}."
     trace.log("read_upi_sms", {"sms": "<redacted>"}, {"amount": amount})
     tot = conn.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM upi_sale WHERE shop_id=? "
                        "AND substr(received_at,1,10)=?", (shop_id, clock.today().isoformat())).fetchone()
     return [f"✓ {_r(amount)} UPI payment noted. Today so far: {_r(tot[1])} from {tot[0]} payment"
-            f"{'s' if tot[0] != 1 else ''}. (Only amounts are kept, never names.)"]
+            f"{'s' if tot[0] != 1 else ''}.{cash_note} (Only amounts are kept, never names.)"]
 
 
 def on_money(conn, shop_id: str, which: str, amount: float) -> list:
@@ -726,15 +874,20 @@ def on_salesman_day(conn, shop_id: str, day: str) -> list:
 
 def on_distributor(conn, shop_id: str, name: str, phone: str | None) -> list:
     from .onboarding import clean_phone
+    clean = name.strip()
     shop = row(conn, "SELECT * FROM shop WHERE shop_id=?", shop_id)
     ph = clean_phone(phone) if phone else None
-    if shop["distributor_id"]:
+    existing = row(conn, "SELECT * FROM distributor WHERE shop_id=? AND lower(trim(name))=?", shop_id, clean.lower())
+    if existing:
         conn.execute("UPDATE distributor SET name=?, phone=COALESCE(?, phone) WHERE distributor_id=?",
-                     (name.strip(), ph, shop["distributor_id"]))
+                     (clean, ph, existing["distributor_id"]))
+        dist_id = existing["distributor_id"]
+        ph = ph or existing["phone"]
     else:
-        cur = conn.execute("INSERT INTO distributor (shop_id, name, phone) VALUES (?,?,?)", (shop_id, name.strip(), ph))
-        conn.execute("UPDATE shop SET distributor_id=? WHERE shop_id=?", (cur.lastrowid, shop_id))
-    return [f"Saved distributor: {name.strip()}" + (f", {ph}." if ph else ".")]
+        cur = conn.execute("INSERT INTO distributor (shop_id, name, phone) VALUES (?,?,?)", (shop_id, clean, ph))
+        dist_id = cur.lastrowid
+    conn.execute("UPDATE shop SET distributor_id=? WHERE shop_id=?", (dist_id, shop_id))
+    return [f"Saved distributor: {clean}" + (f", {ph}." if ph else ".")]
 
 
 def on_language(conn, shop_id: str, lang: str) -> list:
@@ -750,14 +903,25 @@ def on_language(conn, shop_id: str, lang: str) -> list:
 def on_settings(conn, shop_id: str) -> list:
     s = row(conn, "SELECT * FROM shop WHERE shop_id=?", shop_id)
     d = row(conn, "SELECT * FROM distributor WHERE distributor_id=?", s["distributor_id"]) if s["distributor_id"] else None
+    others = rows(conn, "SELECT name FROM distributor WHERE shop_id=? AND distributor_id!=? ORDER BY distributor_id",
+                  shop_id, s["distributor_id"] or 0)
+    upi_today = conn.execute("SELECT COUNT(*), COALESCE(SUM(amount),0) FROM upi_sale WHERE shop_id=? "
+                             "AND substr(received_at,1,10)=?", (shop_id, clock.today().isoformat())).fetchone()
     b = ordering.budget_for(conn, shop_id)
+    extra = []
+    if others:
+        extra.append(f"• Other distributors seen: {', '.join(o['name'] for o in others)}")
+    if upi_today[0]:
+        extra.append(f"• UPI received today: {_r(upi_today[1])} ({upi_today[0]} payment{'s' if upi_today[0] != 1 else ''})")
+    extra_txt = ("\n" + "\n".join(extra)) if extra else ""
     return [f"{s['name']} · {s['locality'] or 'area not set'}\n"
             f"• Salesman day: {s['salesman_day']}\n"
             f"• Distributor: {(d['name'] + (', ' + d['phone'] if d['phone'] else ', no number')) if d else 'not set'}\n"
             f"• Order cap: {_r(s['cash_budget'])} · cash: "
             f"{_r(s['cash_on_hand']) if s['cash_on_hand'] is not None else 'not told'} · dues: {_r(s['commitments'])}\n"
             f"• Likely udhaar back this week: {_r(b.expected_udhaar)}\n"
-            f"• Language: {dict(kn='Kannada', hi='Hindi', en='English').get(s['language'], 'English')}\n"
+            f"• Language: {dict(kn='Kannada', hi='Hindi', en='English').get(s['language'], 'English')}"
+            f"{extra_txt}\n"
             "Change with \"budget 5000\", \"cash 3800\", \"dues 400\", \"salesman friday\", "
             "\"distributor Sharma 9876543210\", \"language kannada\"."]
 
@@ -786,11 +950,53 @@ def on_scheme(conn, shop_id: str, phrase: str, buy: int, free: int) -> list:
     return [head + f"SKIP. It {v.reason}. You sell ~{s.velocity * 30:.0f} a month; buy normally instead."]
 
 
+def _apply_expiry(conn, shop_id: str, sku_id: str, exp_str: str) -> list:
+    item = ledger.item_by_sku(conn, sku_id)
+    p = row(conn, """SELECT id FROM purchase WHERE shop_id=? AND sku_id=? AND status='ok'
+                     ORDER BY (expiry IS NULL) DESC, received_on DESC, id DESC LIMIT 1""", shop_id, sku_id)
+    if not p:
+        return [f"I don't have a bill for {item['canonical_name']} yet — send its bill photo first, "
+                "then tell me the expiry date."]
+    conn.execute("UPDATE purchase SET expiry=? WHERE id=?", (exp_str, p["id"]))
+    ledger.recompute(conn, shop_id)
+    trace.log("set_expiry", {"sku_id": sku_id, "purchase_id": p["id"]}, {"expiry": exp_str})
+
+    exp_date = ledger.parse_expiry(exp_str)
+    days_left = (exp_date - clock.today()).days if exp_date else 0
+    when = _d(exp_date.isoformat()) if exp_date else exp_str
+    risks = [rk for rk in score_expiry(conn, shop_id) if rk["sku_id"] == sku_id]
+    if risks:
+        shop = row(conn, "SELECT distributor_id FROM shop WHERE shop_id=?", shop_id)
+        dist = row(conn, "SELECT name FROM distributor WHERE distributor_id=?", shop["distributor_id"]) if shop and shop["distributor_id"] else None
+        _schedule_returns(conn, shop_id, risks, (dist or {}).get("name") or "the distributor")
+        rk = risks[0]
+        return [f"Noted: {item['canonical_name']} expires {when} ({days_left} days left). "
+                f"{rk['at_risk_units']:.0f} of {rk['units']:.0f} won't sell in time ({_r(rk['rupees_at_risk'])}) → {rk['text']}."]
+    s = ledger.item_state(conn, shop_id, item)
+    rate = f" At ~{s.velocity:.1f}/day it should sell through in time." if s.velocity > 0 else ""
+    return [f"Noted: {item['canonical_name']} expires {when} ({days_left} days left).{rate}"]
+
+
+def on_set_expiry(conn, shop_id: str, item_phrase: str, date_text: str) -> list:
+    exp_str = _parse_owner_date(date_text)
+    if not exp_str:
+        return [f"I couldn't read an expiry date in '{date_text}'. Try like \"expiry juice 25 dec\" or \"atta expires 15 jan\"."]
+    r = normalise_item(conn, shop_id, item_phrase, item_only=True)
+    if not r["sku_id"]:
+        if r.get("guess"):
+            q = ask_owner(conn, shop_id,
+                          f"Did you mean {r['sku_name']} expires {date_text.strip()}? (yes/no)",
+                          "expiry_alias", {"phrase": r["phrase"], "guess": r["guess"], "expiry": exp_str})
+            return _question_reply(q) or ["Please reply to my open question first, then tell me the expiry date."]
+        return [f"Which item is '{item_phrase.strip()}'? Say it with the brand, e.g. \"expiry real juice 25 dec\"."]
+    return _apply_expiry(conn, shop_id, r["sku_id"], exp_str)
+
+
 def on_expiry(conn, shop_id: str) -> list:
     risks = score_expiry(conn, shop_id)
     if not risks:
         return ["Nothing looks likely to expire on the shelf right now."]
-    lines = [f"• {r['name']}: {r['at_risk_units']:.0f} of {r['units']:.0f} expire {_d(r['expiry'])} "
+    lines = [f"• {r['name']}: {r['at_risk_units']:.0f} of {r['units']:.0f} expire {_expiry_label(r)} "
              f"({_r(r['rupees_at_risk'])}) → {r['text']}" for r in risks]
     return [f"{_r(sum(r['rupees_at_risk'] for r in risks))} at risk:\n" + "\n".join(lines)]
 

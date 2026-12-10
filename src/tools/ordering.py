@@ -200,33 +200,45 @@ def order_total(conn, order_id: int) -> float:
                         (order_id,)).fetchone()[0]
 
 
+def _shop_unit_cost(conn, shop_id: str, sku_id: str) -> float:
+    """Latest unit_price this shop actually paid, falling back to the catalogue's seed cost."""
+    paid = row(conn, """SELECT unit_price FROM purchase
+                        WHERE shop_id=? AND sku_id=? AND status='ok' AND unit_price IS NOT NULL
+                        ORDER BY received_on DESC, id DESC LIMIT 1""", shop_id, sku_id)
+    if paid:
+        return float(paid["unit_price"])
+    item = ledger.item_by_sku(conn, sku_id)
+    return float((item or {}).get("unit_cost") or 0)
+
+
 @traced("edit_order")
 def edit_order(conn, order_id: int, edits: list[dict]) -> dict:
     """edits: [{"sku_id", "qty"}]; qty 0 removes the line. Refused if it breaks the cash cap."""
     o = row(conn, "SELECT * FROM orders WHERE order_id=?", order_id)
     current = {l["sku_id"]: l for l in order_lines(conn, order_id)}
+    final_qty = {sku: l["qty"] for sku, l in current.items()}
+    touched: list[str] = []
     for e in edits:  # "add surf 3" adds to what's there; "surf 3" sets it
-        if e.get("add") and e["sku_id"] in current:
-            e["qty"] = current[e["sku_id"]]["qty"] + e["qty"]
-    new_total = order_total(conn, order_id)
-    for e in edits:
-        item = ledger.item_by_sku(conn, e["sku_id"])
-        old = current.get(e["sku_id"])
-        new_total += e["qty"] * item["unit_cost"] - (old["qty"] * old["unit_cost"] if old else 0)
+        sku = e["sku_id"]
+        final_qty[sku] = (final_qty.get(sku, 0) + e["qty"]) if e.get("add") else e["qty"]
+        if sku not in touched:
+            touched.append(sku)
+    costs = {sku: (current[sku]["unit_cost"] if sku in current else _shop_unit_cost(conn, o["shop_id"], sku))
+             for sku in final_qty}
+    new_total = sum(max(0, q) * costs[sku] for sku, q in final_qty.items())
     if new_total > o["budget_cap"] + 0.01:
         return {"ok": False, "total": round(new_total), "cap": round(o["budget_cap"])}
-    for e in edits:
-        item = ledger.item_by_sku(conn, e["sku_id"])
-        old = current.get(e["sku_id"])
-        if e["qty"] <= 0:
-            conn.execute("DELETE FROM order_line WHERE order_id=? AND sku_id=?", (order_id, e["sku_id"]))
+    for sku in touched:
+        qty = final_qty[sku]
+        old = current.get(sku)
+        if qty <= 0:
+            conn.execute("DELETE FROM order_line WHERE order_id=? AND sku_id=?", (order_id, sku))
         elif old:
             conn.execute("UPDATE order_line SET qty=?, free_qty=0, reason=?, scheme_verdict=NULL WHERE id=?",
-                         (e["qty"], "edited by owner", old["id"]))
+                         (qty, "edited by owner", old["id"]))
         else:
             conn.execute("""INSERT INTO order_line (order_id, sku_id, qty, free_qty, unit_cost, reason)
-                            VALUES (?,?,?,0,?, 'added by owner')""", (order_id, e["sku_id"], e["qty"],
-                                                                     item["unit_cost"]))
+                            VALUES (?,?,?,0,?, 'added by owner')""", (order_id, sku, qty, costs[sku]))
     total = order_total(conn, order_id)
     conn.execute("UPDATE orders SET status='edited', budget_used=? WHERE order_id=?", (total, order_id))
     return {"ok": True, "total": round(total), "cap": round(o["budget_cap"])}

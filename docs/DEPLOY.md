@@ -117,8 +117,7 @@ Set `WHATSAPP_TEMPLATE_LANG` if the templates aren't in `en`.
 
 ## 6. Operate
 
-- `/admin` shows every shop: the conversation, each tool call the agent made, the ledger, orders, expiry
-  risk and the shop's learned vocabulary. Owners never see it.
+- `/admin` shows every shop: the conversation (with per-message delivery failure status), each tool call the agent made, the ledger, orders (with today's/7-day UPI totals), expiry risk (including estimated risks), the shop's learned vocabulary, and the `Area demand` tab (`k ≥ 3` locality report + CSV export). Owners never see it.
 - Logs are in the Render dashboard. A failed send or a declined Claude call is logged with the reason.
 - Back up `/var/data/munshi.db` from the Render shell (the image has no `sqlite3` binary, so use Python):
   `python -c "import sqlite3; sqlite3.connect('/var/data/munshi.db').backup(sqlite3.connect('/var/data/backup.db'))"`, run from the

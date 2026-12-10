@@ -63,6 +63,7 @@ def score_expiry(conn, shop_id: str, horizon_days: int = 60) -> list[dict]:
             out.append({"sku_id": s.sku_id, "name": s.name, "units": round(b.units, 1),
                         "at_risk_units": round(b.at_risk_units, 1), "expiry": b.expiry.isoformat(),
                         "days_to_expiry": b.days_to_expiry, "rupees_at_risk": round(b.rupees_at_risk),
+                        "estimated": b.estimated_expiry,
                         "velocity": round(s.velocity, 2), **_action(conn, shop, s, b, fast)})
     out.sort(key=lambda r: (-r["rupees_at_risk"], r["days_to_expiry"]))
     return out
