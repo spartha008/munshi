@@ -1,5 +1,6 @@
 """Tests for bug fixes and improvements: edit_order pricing/folding, outbound wa_message_id tracking,
 bill-detected scheme tracking & warnings, multi-distributor preservation, UPI -> cash & admin endpoints."""
+import os
 import threading
 from datetime import timedelta
 
@@ -184,4 +185,34 @@ def test_whatsapp_set_expiry_commands_and_year_rollout(conn):
     assert "Maggi 2-Minute Noodles 70g" in q and q.buttons == agent.YES_NO
     done = say(conn, "yes")[0]
     assert "Noted: Maggi 2-Minute Noodles 70g expires 25 Dec" in done
+
+
+def test_seed_demo_populates_empty_db_idempotently_and_enables_k3_demand(monkeypatch):
+    from src import db, insights, seed
+
+    monkeypatch.delenv("MUNSHI_LLM", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-unused")
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.delenv("MUNSHI_SEED_DEMO", raising=False)
+    assert seed.should_seed() is False
+    monkeypatch.setenv("RENDER", "true")
+    assert seed.should_seed() is True
+    monkeypatch.setenv("MUNSHI_SEED_DEMO", "0")
+    assert seed.should_seed() is False
+    monkeypatch.setenv("MUNSHI_SEED_DEMO", "1")
+    assert seed.should_seed() is True
+
+    c = db.connect(":memory:")
+    assert seed.maybe_seed_demo(c) is True
+    assert os.environ.get("MUNSHI_LLM") is None
+    assert seed.maybe_seed_demo(c) is False  # idempotent on non-empty DB
+
+    assert c.execute("SELECT COUNT(*) FROM shop").fetchone()[0] == 3
+    assert c.execute("SELECT COUNT(*) FROM message WHERE shop_id=?", (seed.DEMO_SHOP,)).fetchone()[0] >= 8
+    assert c.execute("SELECT COUNT(*) FROM trace WHERE shop_id=?", (seed.DEMO_SHOP,)).fetchone()[0] >= 8
+    kpis = insights.shop_kpis(c, seed.DEMO_SHOP)
+    assert kpis["orders_approved"] == 1 and kpis["median_minutes_to_ok"] == 2.0
+    assert kpis["expiring_stock_caught_rupees"] > 0
+    demand = insights.demand_report(c)
+    assert any(r["sku_id"] == "SURF1" and r["shops"] == 3 for r in demand)
 

@@ -35,5 +35,7 @@ services:
         sync: false
       - key: ADMIN_PASSWORD
         generateValue: true     # read it from the service's Environment tab; user name is "admin"
+      - key: MUNSHI_SEED_DEMO
+        value: "1"              # auto-seeds a demo shop when the SQLite file starts empty
       # Twilio (optional second channel): add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and
       # TWILIO_WHATSAPP_FROM in the dashboard if you ever get a Twilio WhatsApp sender.

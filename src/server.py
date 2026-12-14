@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 
-from . import channels, clock, db, insights, ledger, llm, scheduler, stt, twilio_wa, whatsapp
+from . import channels, clock, db, insights, ledger, llm, scheduler, seed, stt, twilio_wa, whatsapp
 from .db import row, rows
 from .tools import ordering
 from .tools.stock import score_expiry
@@ -56,6 +56,9 @@ worker = Worker(_conn, _lock, inbox_conn=_web_conn if _SEPARATE else None)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    with _lock:
+        if seed.maybe_seed_demo(_conn):
+            log.info("Seeded demo shop data (MUNSHI_SEED_DEMO)")
     transports: dict[str, channels.Transport] = {}
     if whatsapp.configured():
         transports["meta"] = whatsapp.CloudTransport()
