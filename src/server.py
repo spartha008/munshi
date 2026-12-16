@@ -188,10 +188,15 @@ async def webhook(request: Request):
                 _web_conn.execute("UPDATE outbox SET status='failed', error=? WHERE provider_msg_id=?", (err[:200], st["message_id"]))
         else:
             log.info("WhatsApp status: %s %s", st["status"], st["message_id"])
-            if st["status"] == "delivered":
+            if st["status"] in {"delivered", "read"}:
                 with _web_lock:
                     _web_conn.execute("UPDATE outbox SET status='delivered' WHERE provider_msg_id=? AND status='accepted'",
                                       (st["message_id"],))
+                    if st["status"] == "read":
+                        _web_conn.execute("UPDATE message SET delivery='read' WHERE wa_message_id=?", (st["message_id"],))
+                    elif st["status"] == "delivered":
+                        _web_conn.execute("UPDATE message SET delivery='delivered' WHERE wa_message_id=? AND delivery IS NULL",
+                                          (st["message_id"],))
     return {"ok": True}
 
 
