@@ -121,6 +121,7 @@ def test_worker_routes_replies_to_dial(conn):
 def test_scheduler_places_dial_call_only_for_unread_morning_order(conn, monkeypatch):
     monkeypatch.setenv("DIAL_API_KEY", "sk_live_test")
     monkeypatch.setenv("DIAL_FROM_NUMBER", "+14155550100")
+    monkeypatch.setenv("DIAL_CALL_FROM_NUMBER", "+16053185921")
     called = []
     monkeypatch.setattr(
         dial_channel.httpx, "post",
@@ -146,6 +147,7 @@ def test_scheduler_places_dial_call_only_for_unread_morning_order(conn, monkeypa
         assert (SHOP, "order_call_nudge") in ran
         assert len(called) == 1
         assert called[0][0].endswith("/api/v1/calls")
+        assert called[0][2]["fromNumber"] == "+16053185921"
         assert called[0][1].get("Idempotency-Key", "").startswith("munshi-order-nudge-")
         assert "Sharma Distributors" in called[0][2]["outboundInstruction"]
 

@@ -2,7 +2,8 @@
 
 Env:
   DIAL_API_KEY            sk_live_... API key from Dial (`dial auth login`)
-  DIAL_FROM_NUMBER        E.164 phone number or Dial phoneNumberId (e.g. +14155550123)
+  DIAL_FROM_NUMBER        E.164 phone number or Dial phoneNumberId for WhatsApp/SMS (and default for calls)
+  DIAL_CALL_FROM_NUMBER   optional voice-capable E.164/ID if WhatsApp line has no call capability
   DIAL_WEBHOOK_SECRET     signing secret from `dial webhook secret <id>` (verifies X-Dial-Signature)
   DIAL_MESSAGING_CHANNEL  whatsapp (default) | sms
 """
@@ -36,7 +37,11 @@ def _base() -> str:
 
 
 def configured() -> bool:
-    return bool(_cfg("DIAL_API_KEY") and _cfg("DIAL_FROM_NUMBER"))
+    return bool(_cfg("DIAL_API_KEY") and (_cfg("DIAL_FROM_NUMBER") or _cfg("DIAL_CALL_FROM_NUMBER")))
+
+
+def _call_from_number() -> str | None:
+    return _cfg("DIAL_CALL_FROM_NUMBER") or _cfg("DIAL_FROM_NUMBER")
 
 
 def _headers(idempotency_key: str | None = None) -> dict[str, str]:
@@ -178,12 +183,13 @@ def mark_read(message_id: str) -> None:
 def place_call(to: str, instruction: str, language: str = "en",
                idempotency_key: str | None = None, max_duration: int = 120) -> str:
     """Place an outbound AI voice call using Dial's managed voice runtime."""
-    if not configured():
+    from_num = _call_from_number()
+    if not (_cfg("DIAL_API_KEY") and from_num):
         raise DeliveryError("Dial is not configured")
     lang_tag = {"kn": "kn-IN", "hi": "hi-IN"}.get((language or "en").lower(), "en-IN")
     payload = {
         "to": _e164(to),
-        "fromNumber": _cfg("DIAL_FROM_NUMBER"),
+        "fromNumber": from_num,
         "outboundInstruction": instruction,
         "language": lang_tag,
         "maxCallDurationSeconds": max_duration,
