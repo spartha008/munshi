@@ -2,6 +2,7 @@
 
   07:00 on the shop's salesman day  -> propose the order (Reason + Propose)
   08:00 daily                       -> send reminders that fall due (return windows)
+  09:30 on salesman day             -> if Dial is on & 7 AM order is unread, ring the shop owner
   10:00 daily                       -> ask the next queued yes/no question (max three a day)
 
 Each job runs once per shop per day (job_run table), so restarts don't repeat messages.
@@ -12,9 +13,9 @@ import logging
 import threading
 import time
 
-from . import agent, clock, ledger
+from . import agent, clock, dial_channel, ledger
 from .agent import YES_NO, Reply
-from .db import rows
+from .db import row, rows
 from .tools.owner import promote_next
 
 log = logging.getLogger("munshi.scheduler")
@@ -46,6 +47,10 @@ def tick(worker) -> list[tuple[str, str]]:
                         conn.execute("UPDATE orders SET status='cancelled', summary='not delivered' "
                                      "WHERE shop_id=? AND status='proposed'", (sid,))
                 ran.append((sid, "morning_order"))
+        if (now.strftime("%A") == (shop["salesman_day"] or "") and (now.hour, now.minute) >= (9, 30)
+                and dial_channel.configured()):
+            if _nudge_unread_order(worker, shop, now):
+                ran.append((sid, "order_call_nudge"))
         if now.hour >= 8:
             with lock:
                 due = _claim(conn, sid, "reminders")
@@ -78,6 +83,56 @@ def tick(worker) -> list[tuple[str, str]]:
                                      (sid, now.date().isoformat()))
                 ran.append((sid, "questions"))
     return ran
+
+
+def _unread_order_for_call(conn, shop_id: str, today_str: str) -> dict | None:
+    """Return today's proposed order if the owner hasn't read the proposal or replied since."""
+    order = row(conn, """SELECT * FROM orders WHERE shop_id=? AND status='proposed'
+                         AND substr(proposed_on,1,10)=? ORDER BY order_id DESC LIMIT 1""", shop_id, today_str)
+    if not order:
+        return None
+    shop = row(conn, "SELECT last_inbound_at FROM shop WHERE shop_id=?", shop_id)
+    if shop and shop["last_inbound_at"] and order["proposed_on"] and shop["last_inbound_at"] > order["proposed_on"]:
+        return None
+    read_msg = row(conn, """SELECT 1 FROM message WHERE shop_id=? AND direction='out'
+                            AND delivery='read' AND created_at>=? LIMIT 1""", shop_id, order["proposed_on"] or today_str)
+    return None if read_msg else order
+
+
+def _nudge_unread_order(worker, shop: dict, now) -> bool:
+    """Place one short Dial voice call when a 7 AM order proposal is still unread near salesman time."""
+    conn, lock, sid = worker.conn, worker.lock, shop["shop_id"]
+    today_str = now.date().isoformat()
+    with lock:
+        order = _unread_order_for_call(conn, sid, today_str)
+        if not order or not _claim(conn, sid, "order_call_nudge"):
+            return False
+        dist = row(conn, "SELECT name FROM distributor WHERE distributor_id=?", shop["distributor_id"]) if shop["distributor_id"] else None
+    lang = shop.get("language") or "en"
+    lang_name = {"kn": "Kannada", "hi": "Hindi"}.get(lang, "English")
+    dist_name = (dist or {}).get("name") or "your distributor"
+    shop_name = shop.get("name") or "your shop"
+    amt = float(order.get("budget_used") or 0)
+    instruction = (
+        f"You are Munshi, calling {shop_name}. Speak politely in {lang_name} for under 30 seconds: "
+        f"tell the owner their order for ₹{amt:.0f} ({dist_name}) has been waiting on WhatsApp since morning "
+        f"and the salesman arrives soon. Ask them to open WhatsApp and reply OK to send it or Edit to change it — "
+        f"do not take order changes on this call, just wrap up warmly and hang up."
+    )
+    try:
+        call_id = dial_channel.place_call(
+            sid, instruction, language=lang, idempotency_key=f"munshi-order-nudge-{order['order_id']}"
+        )
+        with lock:
+            agent.run_job(conn, sid, "📞 Unread order call nudge",
+                          lambda: [f"Called shop owner on {sid} (call {call_id}): ₹{amt:.0f} order still unread on WhatsApp."])
+        return True
+    except Exception as e:  # noqa: BLE001 - retry cleanly next tick if Dial call failed
+        log.warning("Dial nudge call to %s failed: %s", sid, e)
+        with lock:
+            conn.execute("DELETE FROM job_run WHERE shop_id=? AND job='order_call_nudge' AND run_date=?",
+                         (sid, today_str))
+        return False
 
 
 def start(worker, interval: int = 60) -> threading.Thread:

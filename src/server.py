@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 
-from . import channels, clock, db, insights, ledger, llm, scheduler, seed, stt, twilio_wa, whatsapp
+from . import channels, clock, db, dial_channel, insights, ledger, llm, scheduler, seed, stt, twilio_wa, whatsapp
 from .db import row, rows
 from .tools import ordering
 from .tools.stock import score_expiry
@@ -67,6 +67,9 @@ async def lifespan(app: FastAPI):
     if twilio_wa.configured():
         transports["twilio"] = twilio_wa.Transport()
         log.info("Twilio WhatsApp channel on (%s)", "sandbox" if twilio_wa.is_sandbox() else "sender")
+    if dial_channel.configured():
+        transports["dial"] = dial_channel.Transport()
+        log.info("Dial channel on (%s)", dial_channel._cfg("DIAL_FROM_NUMBER"))
     if transports:
         channels.set_transport(channels.MultiTransport(transports))
     if not llm.enabled():
@@ -94,9 +97,15 @@ def _page(name: str) -> str:
 
 
 def _wa_number() -> tuple[str | None, str | None]:
-    """The number and wa.me link the landing page shows. MUNSHI_PUBLIC_CHANNEL picks meta or twilio;
-    by default Meta when configured, else the Twilio sandbox (whose link pre-fills its join code)."""
-    public = os.environ.get("MUNSHI_PUBLIC_CHANNEL") or ("meta" if whatsapp.configured() else "twilio")
+    """The number and wa.me link the landing page shows. MUNSHI_PUBLIC_CHANNEL picks meta, twilio,
+    or dial; by default Meta when configured, else Dial, else Twilio."""
+    public = os.environ.get("MUNSHI_PUBLIC_CHANNEL") or (
+        "meta" if whatsapp.configured() else ("dial" if dial_channel.configured() else "twilio")
+    )
+    if public == "dial" and dial_channel.configured():
+        disp = dial_channel._cfg("DIAL_FROM_NUMBER") or ""
+        digits = re.sub(r"\D", "", disp)
+        return (disp, f"https://wa.me/{digits}?text=Hi%20Munshi") if digits else (None, None)
     if public == "twilio" and twilio_wa.configured():
         digits = re.sub(r"\D", "", os.environ.get("TWILIO_WHATSAPP_FROM") or "")
         join = os.environ.get("TWILIO_SANDBOX_JOIN")
@@ -137,7 +146,7 @@ def healthz():
     with _web_lock:
         _web_conn.execute("SELECT 1").fetchone()
     return {"ok": True, "whatsapp": whatsapp.configured(), "twilio": twilio_wa.configured(),
-            "claude": llm.enabled(), "voice": stt.configured()}
+            "dial": dial_channel.configured(), "claude": llm.enabled(), "voice": stt.configured()}
 
 
 # --------------------------------------------------------------------------- #
@@ -183,6 +192,45 @@ async def webhook(request: Request):
                 with _web_lock:
                     _web_conn.execute("UPDATE outbox SET status='delivered' WHERE provider_msg_id=? AND status='accepted'",
                                       (st["message_id"],))
+    return {"ok": True}
+
+
+@app.post("/dial/webhook")
+async def dial_webhook(request: Request):
+    """Dial signed JSON webhook (message.received, message.status_changed, webhook.ping)."""
+    raw = await request.body()
+    if not dial_channel.valid_signature(raw, request.headers.get("X-Dial-Signature")):
+        raise HTTPException(403, "bad signature")
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(400, "invalid JSON")
+    msg, st = dial_channel.parse_webhook(payload)
+    if msg and worker.submit(msg) and os.environ.get("MUNSHI_SYNC") == "1":
+        worker.process(worker.q.get_nowait())
+    if st:
+        mid = st["message_id"]
+        if st["delivery_state"] in {"failed", "undelivered"}:
+            err = st.get("error") or st["delivery_state"]
+            log.warning("Dial could not deliver %s to %s: %s", mid, st.get("recipient"), err)
+            with _web_lock:
+                _web_conn.execute("INSERT INTO trace (shop_id, message_id, tool, input, output, created_at) "
+                                  "VALUES (?,NULL,'dial_delivery_failed',?,?,?)",
+                                  (st.get("recipient") or "", json.dumps({"dial_message_id": mid}), err,
+                                   db.iso(clock.now())))
+                _web_conn.execute("UPDATE message SET delivery=? WHERE wa_message_id=?", ("failed: " + err[:160], mid))
+                _web_conn.execute("UPDATE outbox SET status='failed', error=? WHERE provider_msg_id=?", (err[:200], mid))
+        elif st.get("read_state") == "read":
+            with _web_lock:
+                _web_conn.execute("UPDATE message SET delivery='read' WHERE wa_message_id=?", (mid,))
+                _web_conn.execute("UPDATE outbox SET status='delivered' WHERE provider_msg_id=? AND status='accepted'",
+                                  (mid,))
+        elif st["delivery_state"] == "delivered":
+            with _web_lock:
+                _web_conn.execute("UPDATE message SET delivery='delivered' WHERE wa_message_id=? AND delivery IS NULL",
+                                  (mid,))
+                _web_conn.execute("UPDATE outbox SET status='delivered' WHERE provider_msg_id=? AND status='accepted'",
+                                  (mid,))
     return {"ok": True}
 
 
@@ -233,7 +281,7 @@ def admin_page():
 def admin_shops():
     with _web_lock:
         return {"now": clock.now().isoformat(), "status": {"whatsapp": whatsapp.configured(),
-                "claude": llm.status(), "voice": stt.configured()},
+                "dial": dial_channel.configured(), "claude": llm.status(), "voice": stt.configured()},
                 "shops": rows(_web_conn, """SELECT s.shop_id, s.name, s.locality, s.language, s.onboarding_step, s.channel,
                     s.salesman_day, s.cash_budget, s.created_at, s.last_inbound_at,
                     (SELECT COUNT(*) FROM message m WHERE m.shop_id=s.shop_id) AS messages,

@@ -17,7 +17,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Callable
 
-from . import agent, clock, llm, onboarding, stt, twilio_wa, whatsapp
+from . import agent, clock, dial_channel, llm, onboarding, stt, twilio_wa, whatsapp
 from .agent import Reply
 from .db import DB_PATH, iso, parse_dt, row, rows
 
@@ -38,6 +38,7 @@ class ChannelOps:
 DEFAULT_OPS = {
     "meta": ChannelOps(whatsapp.send_reply, whatsapp.download_media, whatsapp.mark_read),
     "twilio": ChannelOps(twilio_wa.send_reply, twilio_wa.download_media, twilio_wa.mark_read),
+    "dial": ChannelOps(dial_channel.send_reply, dial_channel.download_media, dial_channel.mark_read),
 }
 
 
