@@ -173,6 +173,15 @@ def normalise_item(conn, shop_id: str, phrase: str, item_only: bool = False) -> 
         return {"sku_id": c["sku_id"], "sku_name": c["canonical_name"], "qty": qty, "action": action,
                 "confidence": hit["confidence"], "question": None, "via": "alias", "phrase": item_phrase}
 
+    # Exact, unique catalogue/keyword matches (e.g. scheme/expiry item names) resolve deterministically
+    # without spending an LLM call or risking a flaky sub-0.8/null response.
+    if item_only:
+        exact_guess, exact_conf = fuzzy_match(item_phrase, cat)
+        if exact_guess and exact_conf >= CONFIDENCE_OK:
+            return {"sku_id": exact_guess["sku_id"], "sku_name": exact_guess["canonical_name"], "qty": qty,
+                    "action": action, "confidence": exact_conf, "question": None, "via": "catalogue",
+                    "phrase": item_phrase}
+
     if llm.enabled():
         try:
             aliases = [(a["phrase"], a["sku_id"]) for a in

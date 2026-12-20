@@ -216,3 +216,19 @@ def test_seed_demo_populates_empty_db_idempotently_and_enables_k3_demand(monkeyp
     demand = insights.demand_report(c)
     assert any(r["sku_id"] == "SURF1" and r["shops"] == 3 for r in demand)
 
+
+def test_normalise_item_only_prefers_unique_catalogue_match_over_flaky_llm(conn, monkeypatch):
+    from src import llm
+    from src.tools.names import normalise_item
+
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+    monkeypatch.setattr(llm, "normalise", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("LLM should not be called")))
+    for phrase, expected, via_ok in [
+        ("haldiram bhujia", "HAL200", {"catalogue"}),
+        ("haldiram aloo bhujia 200g", "HAL200", {"catalogue"}),
+        ("namkeen", "HAL200", {"alias", "catalogue"}),
+        ("aashirvaad atta", "ASH5", {"alias", "catalogue"}),
+    ]:
+        r = normalise_item(conn, SHOP, phrase, item_only=True)
+        assert r["sku_id"] == expected and r["via"] in via_ok and r["confidence"] >= 0.8
+
