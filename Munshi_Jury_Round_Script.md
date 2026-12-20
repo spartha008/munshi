@@ -94,7 +94,7 @@
 
 ## Part 3 — Short Spoken Q&A Answers (`10:00 – 15:00`)
 
-- **Velocity without POS:** "It's mass balance: units bought minus change in shelf counts, divided by days. When count hits zero, we flag stockout censoring and show a `±15` to `50%` confidence band."
+- **How does Munshi know which item sold without a POS?** "Munshi doesn't track individual bills at the counter — we infer sales by mass balance: starting shelf count, plus distributor bill units bought in between, minus the latest voice shelf count, divided by days. When an item hits zero we flag stockout censoring so we don't underestimate demand. Before a shop has three days of its own counts, we fall back to the anonymised median of at least three nearby shops (or 28-day purchases if alone). And UPI alerts only track total cash coming in — never which item sold."
 - **Can AI hallucinate or auto-order?** "No — zero LLM math. Python computes every number, bills reconcile within 1%, and `send_order()` throws an `ApprovalRequired` error unless the owner tapped OK in the last 48 hours."
 - **Why would distributors cooperate?** "Because dead stock comes back as expired returns and unpaid dues. Distributors prefer clean pre-approved fast-mover orders and weekly beat-level demand."
 - **Cost at ₹210/mo:** "Opus only reads weekly bill photos — around 40 a month. Daily text and translations run on 40× cheaper Haiku plus Sarvam STT. Kiranas pay zero; B2B buyers pay ₹300 a month."
