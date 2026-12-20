@@ -1,110 +1,105 @@
-# Munshi — Natural Presenter Cue-Card (10 + 5 Min Jury Round)
+# Munshi — Spoken Jury Round Script (Natural, Short & Ready to Read)
 
-**Team Degen** (Mohammed Amees & Girish Kumara M) · **#7 in Rural FMCG & Logistics** · **Sun, Dec 20, 2026**  
-**Goal:** Glance, don't read. Talk like a founder showing something you actually built and tested.  
-**Timing:** **4:00** Intro PPT (`Slides 1–7`) → **5:40** Live Demo → **0:20** Close → **5:00** Q&A
+**Team Degen** · Mohammed Amees & Girish Kumara M · **#7 Rural FMCG & Logistics**  
+**Timing:** **~4 min** Intro PPT → **~5:40 min** Live Demo → **20s** Close → **5 min** Q&A
 
 ---
 
-## Pre-Slot (When `#5 Kernal 500` & `#6 Fantastic Four` Are Called)
-- Refresh `https://munshi-oqyk.onrender.com/admin` privately (**log in before sharing screen**)
+## Quick Setup (When `#5` & `#6` Are Up)
+- Wake & log in privately: `https://munshi-oqyk.onrender.com/admin`
 - Pre-onboard `+1 555 150 7484`: `Hi` → `1` → `MA Provision Store` → **`Kuvempunagar, Mysuru`** → `Start Agency` → **`Tuesday`** → `5000`
-- Keep **Bill #1** (`C:\vvce\Projects\RV\Demo_Bills\1.jpg`) unused until the live demo
-- Notepad ready:
-  ```text
-  scheme haldiram bhujia 12+1
-  expiry aashirvaad atta 25 dec
-  order
-  ```
-- Backup tab ready: `https://youtu.be/SruHyjQaIV8` · Do Not Disturb **ON**
+- Keep **`C:\vvce\Projects\RV\Demo_Bills\1.jpg`** unused until live demo
+- Keep ready to paste: `scheme haldiram bhujia 12+1` | `expiry aashirvaad atta 25 dec` | `order`
+- Backup video: `https://youtu.be/SruHyjQaIV8` · Do Not Disturb **ON**
 
 ---
 
-## Part 1 — Intro PPT (`0:00 – 4:00` · Speak Naturally!)
+## Part 1 — Intro Slides (`0:00 – 4:00`)
 
 ### Slide 1 · Cover (`0:00 – 0:20`)
-- "Hey everyone — Mohammed and Girish, Team Degen."
-- "This is **Munshi**: the clerk every kirana used to have, rebuilt on WhatsApp. Zero app, zero typing."
-- "Four quick minutes of context, then we'll run it live right in front of you."
+> "Hi everyone, I'm Mohammed — and this is Girish. We're Team Degen.  
+> We built **Munshi** — think of it as the clerk every kirana used to have, living right inside WhatsApp. No new app, no typing sales.  
+> We'll take about four minutes to set the context, and then spend the rest of our time running it live."
 
 ### Slide 2 · Problem (`0:20 – 0:55`)
-- **Numbers:** `15–20%` cash trapped in dead stock · `₹5k–₹10k/mo` expiring · `0` billing history.
-- **Core insight:** *"Dead stock isn't a memory problem — it's a cash-allocation problem."*
-- **Two culprits:** *"Buy 12, get 1 free"* schemes + customer **udhaar** in the khata.
-- **Why others fail:** POS apps die in 3 days (nobody types ₹5 sales) · Khata ignores stock · Quick commerce competes *against* the shop.
+> "Every kirana ties up 15 to 20 percent of its cash in dead stock, and loses 5 to 10 thousand rupees a month to expiry.  
+> Our key realization was simple: dead stock isn't a memory problem — it's a **cash-allocation problem**. Two things trap a shop's money: *'buy 12, get 1 free'* schemes that look cheap until items expire, and customer **udhaar** stuck in the khata.  
+> Normal POS apps die in three days because nobody will type every five-rupee biscuit sale. Munshi works with zero manual entry."
 
 ### Slide 3 · Architecture (`0:55 – 1:45`)
-- Point across the 7 boxes: *"Observe → Normalise → Reason → Propose → **Hard OK Gate** → Act → Learn."*
-- **Key line #1 (Zero LLM Math):** *"Opus reads messy bills, Sarvam hears Kannada/Hindi/English voice notes, cheap Haiku normalises names — **Python does every single rupee of math.**"*
-- **Key line #2 (Hard Guardrails):** `ApprovalRequired` exception if no OK in 48h · `1%` bill reconcile · `SHA-256` photo dedup · max `3` yes/no Qs/day · UPI names stripped · `k ≥ 3` privacy.
+> "Here's how it works — a seven-step agent loop: observe, normalise, reason, propose, wait for owner OK, act, and learn.  
+> We follow one strict rule: **zero LLM math.** Claude Opus reads messy bill photos into JSON, Sarvam AI hears Kannada, Hindi, and Hinglish voice notes, and cheaper Claude Haiku matches item names and translates. But every single rupee, budget, and expiry calculation happens in pure Python.  
+> And there's a hard safety gate in code: `send_order()` literally throws an error if the owner hasn't tapped OK within 48 hours. Plus 1% bill checks, duplicate-photo protection, max three questions a day, and `k ≥ 3` shop privacy."
 
 ### Slide 4 · Decision Engine (`1:45 – 2:30`)
-- Skim the 4 left cards quickly:
-  1. Velocity from bills + voice counts (with stockout censoring + `±15–50%` bands)
-  2. Budget = cash + UPI + age-weighted udhaar − dues
-  3. Greedy margin allocator + festival uplift *(tease: "watch what happens live today with **Christmas 5 days away**!")*
-  4. FIFO expiry + `shelf_life_days` fallback
-- **Point right (Haldiram 12+1):** *"Saves ₹50, locks **₹600 for 87 days** on a **60-day shelf life** → **SKIP**. And if bought anyway, 14-day sell-through under 70% flips future calls automatically."*
+> "Four simple Python rules run the whole shop: velocity from bills plus voice counts with honest confidence bands; a real cash budget that factors in UPI and age-weighted udhaar; a margin allocator that adjusts for upcoming festivals — keep an eye on our live demo, because **Christmas is five days away** — and FIFO batch expiry tracking with an estimated fallback when bills miss dates.  
+> On the right is the exact trap we'll test live: Haldiram's 12+1 saves ₹50, but locks ₹600 for 87 days on a 60-day shelf life. So Munshi says **SKIP** — and learns automatically if a scheme doesn't sell through in 14 days."
 
 ### Slide 5 · Dial (a16z speedrun) Validation (`2:30 – 3:15`)
-- *"Quick story we're pretty proud of — Omri, CTO of **Dial** (a16z speedrun), actually found our repo and emailed us."*
-- **Point top email:** *"His point: if the 7 AM order sits unread till 9:30, **a notification waits — a call interrupts.**"*
-- *"So we built it on `feat/dial-integration` — read-receipt check across Meta + Dial, then an AI voice call nudge. Tested live to my own phone."*
-- **Point bottom email:** *"He loved it and looped in **CEO Gal Dayan**, who called the read-receipt pattern 'exact' and offered a pilot bonus. For today we stay lean: Meta WhatsApp ₹0 + Dial voice $3/mo."*
+> "Quick story before business numbers. Omri, the Co-Founder and CTO of **Dial** — backed by a16z speedrun — actually found our repo and emailed us.  
+> He loved the cash-allocation framing, and gave us one sharp idea: if a 7 AM WhatsApp order sits unread till 9:30, **a notification waits, a call interrupts.**  
+> So we built it on `feat/dial-integration` — checking read receipts across Meta and Dial, then placing a short AI voice call to my phone only if the owner missed it.  
+> When we showed him, he replied *'Love what you built with Dial'* and looped in his CEO, Gal Dayan, who called the read-receipt check exactly the right pattern and offered a pilot bonus. For the Finale we're keeping it lean — Meta WhatsApp at ₹0 and Dial voice at $3 a month."
 
 ### Slide 6 · Business Model (`3:15 – 3:50`)
-- **Punchline:** *"The kirana pays **₹0 forever**."*
-- Rescuing 20–30% expiry saves **₹1,000–₹3,000/mo** → shops stick.
-- Cost to serve: **~₹210 (~$2.50)/mo** (Opus weekly bills, 40× cheaper Haiku text, Sarvam).
-- Who pays: **Distributors & FMCG** at **₹300/mo blended** for clean orders + `k ≥ 3` beat demand → **30% → 70% margin** with caching · **₹5 Cr ARR** at 1% of 1.4M digitizing kiranas.
-- Verified on real Mysuru Start Agency bills · **91+ tests passing**.
+> "And the business model is straightforward: **the kirana pays zero, forever.**  
+> Saving 20 to 30 percent of monthly expiry puts ₹1,000 to ₹3,000 back in their pocket. Our cost to serve stays around **₹210 a month** because Opus only reads weekly bills and cheap Haiku handles daily text.  
+> Instead, distributors and FMCG brands pay around **₹300 per shop a month** for clean pre-approved orders, fewer expired returns, and `k ≥ 3` beat demand data — getting us to **₹5 crore ARR** at just one percent of digitizing kiranas. Everything you'll see next is tested on real Mysuru bills with 91+ passing unit tests."
 
 ### Slide 7 · Transition (`3:50 – 4:00`)
-- *"Enough slides — let's run it live on WhatsApp + Render."* → **Switch to Split Screen!**
+> "Alright, enough slides — let's run Munshi live on WhatsApp and our deployed Render console."  
+> *(Switch screen share to Split Screen: WhatsApp Web Left | `/admin` Right.)*
 
 ---
 
-## Part 2 — Live Demo (`4:00 – 9:40` · Show, Don't Lecture!)
+## Part 2 — Live Demo (`4:00 – 9:40`)
 
-1. **Seeded Overview (`4:00 – 4:35`)** — Click **`Sri Lakshmi Stores`** in `/admin`
-   - Flash **`Ledger`** → **`Expiry`** → **`Area demand`**.
-   - *"Quick peek at a shop 3 weeks in — velocity bands, FIFO return alerts, and 3 shops in Kuvempunagar."*
+### 1. Seeded Shop Tour (`4:00 – 4:35`) — Click **`Sri Lakshmi Stores`**
+> "First, here's a quick look at what a shop looks like three weeks in — **Sri Lakshmi Stores**. You get live velocity and cover days in Ledger, expiry rescue alerts in Expiry, and anonymised demand across three Kuvempunagar shops in Area demand.  
+> Now let's switch to a fresh shop — **MA Provision Store** — and run everything live."
 
-2. **Real Bill Photo (`4:35 – 5:45`)** — Select **`MA Provision Store`** → **`Agent trace`** → Drag **`1.jpg`** into WhatsApp
-   - Talk while Claude reads: *"Real ₹2,205 Start Agency slip from Mysuru — 1% total check, SHA-256 dedup, auto-SKU creation."*
-   - On reply: tap **`Yes`** if asked one question (*"Notice the 3-questions/day cap firing live!"*).
-   - Hit **`Refresh`** → point at `parse_bill → normalise_item → update_stock → score_expiry`.
+### 2. Real Bill Photo (`4:35 – 5:45`) — **`MA Provision Store`** → **`Agent trace`** → Drag **`1.jpg`**
+> "Say a delivery arrives. The owner just snaps the wholesale bill on WhatsApp — this is a real ₹2,205 Start Agency slip from Mysuru with discounts and GST.  
+> While Claude reads it, Munshi checks the math within one percent, hashes the photo so duplicates never double-count, and logs every new item automatically.  
+> *(Wait for reply; tap `Yes` if prompted.)*  
+> There it is — all eight items extracted, and notice it only asks one question and queues the rest because we cap it at three a day. Over on the right in Agent Trace, you can audit every tool call."
 
-3. **Voice Note (`5:45 – 6:40`)** — Hold mic **0.5s**, say clearly: **`"Maggi noodles khatam ... Parle G, two packs left"`**
-   - *"Sarvam transcribes Hinglish/Kannada/English with shop keyterms — no typing."*
-   - Tap **`Yes`** if asked → **`Refresh`** → open **`Ledger`** → point at `Parle-G: 2 left`.
+### 3. Voice Shelf Check (`5:45 – 6:40`) — Hold mic **0.5s**: **`"Maggi noodles khatam ... Parle G, two packs left"`**
+> "Next, walking the shelf — no typing, just a quick voice note in Hinglish, Kannada, or English.  
+> Sarvam AI transcribes it using this shop's own item keyterms, our clause splitter keeps currency numbers safe, and Munshi updates the ledger directly.  
+> *(Tap `Yes` if asked → Refresh → click `Ledger`.)*  
+> You can see Parle-G drop straight to two left, pulling velocity from the three nearby shops."
 
-4. **Scheme Trap + Expiry (`6:40 – 7:45`)**
-   - Send **`scheme haldiram bhujia 12+1`** → *"Instant deterministic **SKIP** — ₹600 locked 87 days vs 60-day shelf life."*
-   - Send **`expiry aashirvaad atta 25 dec`** → **`Refresh`** → open **`Expiry`** tab (*"5 days left → live bundle rescue logged!"*).
+### 4. Scheme Trap & Expiry (`6:40 – 7:45`)
+> *(Send: `scheme haldiram bhujia 12+1`)*  
+> "Now suppose the salesman pitches 12+1 free on Haldiram's Bhujia. Watch that reply — instant deterministic **SKIP**. ₹600 locked for 87 days on a 60-day shelf life.  
+> *(Send: `expiry aashirvaad atta 25 dec` → Refresh → click `Expiry`.)*  
+> And because thermal bills often skip expiry dates, owners can just text a date like this — and right away Munshi flags five days left and logs a bundle alert in the Expiry tab."
 
-5. **Order + Live Christmas Moment + OK Gate (`7:45 – 8:55`)** — Open **`Orders`** tab
-   - Send **`order`** → **PAUSE on the reply!**
-   - *"Nobody mentioned Christmas — it's Dec 20, so Munshi automatically added **+35% on biscuits (`15–55%` band)** + nearby shop velocity."*
-   - *"Still nothing sent until I tap OK."* → Tap **`OK, send ✅`** → **`Refresh`** → turns green!
+### 5. Order + Christmas Uplift + OK Gate (`7:45 – 8:55`) — Open **`Orders`** tab
+> *(Send: `order`)*  
+> "Now when I ask for the weekly order — normally sent at 7 AM on salesman day — look at that line: **Christmas on 25 Dec: +35%**, with a 15 to 55 percent range. Nobody reminded it about Christmas; since today is December 20, Munshi automatically boosted biscuits alongside nearby shop velocity.  
+> And notice nothing has been ordered yet. Only when I tap **OK, send**...  
+> *(Tap `OK, send ✅` → Refresh `Orders` tab.)*  
+> ...it turns green, logs the owner's approval, and prepares a clean order to forward."
 
-6. **Area Demand CSV (`8:55 – 9:40` — jump here IMMEDIATELY at the 9-min warning!)**
-   - Click **`Area demand`** → hover **`Area demand report (CSV)`**.
-   - *"Once 3 shops share a locality, this powers Day-1 cold start and B2B beat demand — no single shop ever exposed."*
+### 6. Area Demand CSV (`8:55 – 9:40` — **Jump here immediately at the 9-min warning!**)
+> *(Click `Area demand` → hover `Area demand report (CSV)`.)*  
+> "Lastly, once three shops share a locality, Munshi generates this anonymised `k ≥ 3` beat demand report. No individual shop is ever exposed — distributors get cleaner truck loads, brands stop dumping bad schemes, and the kirana pays zero."
 
 ### Close (`9:40 – 10:00`)
-- *"Live on WhatsApp and Render, tested on real Mysuru bills, zero LLM math, hard OK gate, and Dial voice nudges ready for our 10-shop pilot. Thanks — happy to take questions!"*
+> "So that's Munshi — live today on WhatsApp and Render, tested on real Mysuru bills, zero LLM math, a hard OK gate, and Dial voice nudges ready for our 10-shop pilot. Thank you — happy to take your questions!"
 
 ---
 
-## Part 3 — Q&A Pocket Bullets (`10:00 – 15:00` · Keep Each Answer < 25 sec!)
-- **Velocity without POS:** `(units_in − Δ shelf_count) / days`, stockout censoring when `count == 0`, `±15–50%` bands.
-- **Hallucinations / bad orders:** Zero LLM math · `1%` bill reconcile · `ApprovalRequired` exception inside 48h.
-- **Why distributors won't fight SKIP:** Dead stock comes back as expired returns & bad debt; clean beat orders + `k ≥ 3` demand save them money.
-- **₹210/mo unit cost:** Opus only ~40 bills/mo; Haiku is 40× cheaper for text/translation; kirana pays ₹0, B2B pays ₹300/mo.
-- **Cold start & privacy:** `k ≥ 3` locality median + festival calendar · UPI strips payer names · `POOL` only reveals names after both say yes.
-- **Unread 7 AM order:** `feat/dial-integration` rings the owner at 9:30 AM only if Meta/Dial shows no `read` receipt.
-- **Meta 5-number limit:** Meta Business Verification post-entity (~₹0 replies, ~₹0.12 templates), OR Dial WhatsApp adapter to skip approval waits.
-- **Scaling SQLite:** Fine for 10–100+ shop pilots; 17 standard relational tables behind `db.py` → drop-in Postgres + workers.
-- **vs Khatabook / Udaan:** Khatabook = debt only · Udaan = conflict of interest (pushes own stock) · Munshi = independent cash clerk.
-- **Backup if glitch happens:** Voice misheard → *"Good proof it won't guess below 0.8!"* then type `parle-g 2 left` · Duplicate bill → `2.jpg` · Network drop → `youtu.be/SruHyjQaIV8` or **Slide 8 Appendix**.
+## Part 3 — Short Spoken Q&A Answers (`10:00 – 15:00`)
+
+- **Velocity without POS:** "It's mass balance: units bought minus change in shelf counts, divided by days. When count hits zero, we flag stockout censoring and show a `±15` to `50%` confidence band."
+- **Can AI hallucinate or auto-order?** "No — zero LLM math. Python computes every number, bills reconcile within 1%, and `send_order()` throws an `ApprovalRequired` error unless the owner tapped OK in the last 48 hours."
+- **Why would distributors cooperate?** "Because dead stock comes back as expired returns and unpaid dues. Distributors prefer clean pre-approved fast-mover orders and weekly beat-level demand."
+- **Cost at ₹210/mo:** "Opus only reads weekly bill photos — around 40 a month. Daily text and translations run on 40× cheaper Haiku plus Sarvam STT. Kiranas pay zero; B2B buyers pay ₹300 a month."
+- **Privacy & cold start:** "New shops inherit anonymised median rates only when 3+ shops share a locality. UPI alerts drop payer names completely, and scheme pooling only shares names after both owners say yes."
+- **What if owner misses the 7 AM order?** "On our `feat/dial-integration` branch, Munshi checks Meta and Dial read receipts — and only if it's still unread at 9:30 AM, it places a short AI voice call nudging them to reply OK."
+- **Scaling past Meta's 5-number limit / SQLite:** "Meta verification works post-entity with ₹0 replies, or Dial skips that wait for pilots. SQLite WAL handles 100+ shops cleanly, and our 17-table schema moves straight to Postgres when we scale."
+- **Why not Khatabook or Udaan?** "Khatabook tracks debt, not expiry or velocity. Udaan sells its own inventory, so it can't objectively say skip a scheme. We're an independent clerk on the owner's side."
+- **If demo glitches:** Voice misheard → *"Great proof it won't guess when unsure!"* then type `parle-g 2 left` · Duplicate bill → use `2.jpg` · Network drop → switch to `youtu.be/SruHyjQaIV8` or **Slide 8 Appendix**.
