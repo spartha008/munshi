@@ -232,3 +232,26 @@ def test_normalise_item_only_prefers_unique_catalogue_match_over_flaky_llm(conn,
         r = normalise_item(conn, SHOP, phrase, item_only=True)
         assert r["sku_id"] == expected and r["via"] in via_ok and r["confidence"] >= 0.8
 
+
+def test_distributor_reply_routes_to_owner_instead_of_language_prompt(conn):
+    dist_phone = "919876543210"
+    conn.execute("""INSERT INTO outbox (shop_id, to_name, to_phone, body, channel, status, created_at)
+                    VALUES (?,?,?,?,?,?,?)""",
+                 (SHOP, "Start Agency", dist_phone, "Order x3", "whatsapp", "accepted", clock.now().isoformat()))
+    # Simulate distributor having previously sent "Hi" to open Meta's 24h window.
+    conn.execute("""INSERT INTO shop (shop_id, owner_phone, onboarding_step, channel, created_at)
+                    VALUES (?,?,?,?,?)""", (dist_phone, dist_phone, "language", "meta", clock.now().isoformat()))
+
+    sent = []
+    w = Worker(conn, threading.Lock(), send=lambda to, r: sent.append((to, str(r))) or f"wamid.{len(sent)}",
+               mark_read=lambda mid: None)
+    w.process(WAMessage(dist_phone, "d_ok_1", "text", text="Ok"))
+
+    # Owner receives the forwarded confirmation; distributor gets a clean ack (no language menu).
+    assert any(to == SHOP and "Start Agency replied to your order" in body and "Ok" in body for to, body in sent)
+    assert any(to == dist_phone and "Passed your reply" in body for to, body in sent)
+    assert not any("language" in body.lower() for to, body in sent if to == dist_phone)
+    assert conn.execute("SELECT status FROM outbox WHERE to_phone=?", (dist_phone,)).fetchone()[0] == "confirmed"
+    assert conn.execute("SELECT COUNT(*) FROM trace WHERE shop_id=? AND tool='distributor_reply'",
+                        (SHOP,)).fetchone()[0] == 1
+

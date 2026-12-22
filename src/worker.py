@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import re
 import threading
 import uuid
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Callable
 
-from . import agent, clock, llm, onboarding, stt, twilio_wa, whatsapp
+from . import agent, clock, llm, onboarding, stt, trace, twilio_wa, whatsapp
 from .agent import Reply
 from .db import DB_PATH, iso, parse_dt, row, rows
 
@@ -128,6 +129,36 @@ class Worker:
         finally:
             self._finished(msg)
 
+    def _latest_distributor_order(self, phone: str) -> dict | None:
+        """Most recent WhatsApp order sent to this distributor phone within the last 7 days."""
+        digits = re.sub(r"\D", "", phone or "")
+        if len(digits) < 10:
+            return None
+        since = iso(clock.now() - timedelta(days=7))
+        return row(self.conn, """SELECT o.*, s.name AS shop_name, s.channel AS shop_channel, s.language AS shop_lang
+                                 FROM outbox o JOIN shop s ON s.shop_id = o.shop_id
+                                 WHERE o.to_phone = ? AND o.channel = 'whatsapp' AND o.created_at >= ?
+                                 ORDER BY o.id DESC LIMIT 1""", digits, since)
+
+    def _handle_distributor_reply(self, msg: whatsapp.WAMessage, ob: dict) -> list[Reply]:
+        reply_text = (msg.text or "").strip() or f"[{msg.type}]"
+        dist_name = ob.get("to_name") or "Distributor"
+        shop_name = ob.get("shop_name") or "the shop"
+        owner_note = f"{dist_name} replied to your order: \"{reply_text}\""
+        with self.lock:
+            mid = agent.log_message(self.conn, ob["shop_id"], "in", "system", f"📦 {dist_name}: {reply_text}",
+                                    wa_message_id=msg.message_id)
+            tok = trace.bind(self.conn, ob["shop_id"], mid)
+            try:
+                trace.log("distributor_reply", {"from": msg.wa_id, "distributor": dist_name, "outbox_id": ob["id"]},
+                          {"reply": reply_text})
+            finally:
+                trace.unbind(tok)
+            agent.log_message(self.conn, ob["shop_id"], "out", "text", owner_note)
+            self.conn.execute("UPDATE outbox SET status='confirmed' WHERE id=?", (ob["id"],))
+        self._deliver(ob["shop_id"], [Reply(owner_note)], ob.get("shop_lang"), ob.get("shop_channel") or "meta")
+        return self._deliver(msg.wa_id, [Reply(f"Got it! Passed your reply to {shop_name}.")], "en", msg.channel)
+
     def _process(self, msg: whatsapp.WAMessage) -> list[Reply]:
         ops = self._ops(msg.channel)
         ops.mark_read(msg.message_id)
@@ -137,6 +168,12 @@ class Worker:
                 # An owner who switches numbers/channels keeps their shop; replies follow the latest channel.
                 self.conn.execute("UPDATE shop SET last_inbound_at=?, channel=? WHERE shop_id=?",
                                   (iso(clock.now()), msg.channel, msg.wa_id))
+            dist_ob = (self._latest_distributor_order(msg.wa_id)
+                       if (not shop or shop["onboarding_step"] == "language")
+                       and (msg.text or "").strip().lower() not in {"lang_en", "lang_kn", "lang_hi"}
+                       else None)
+        if dist_ob:
+            return self._handle_distributor_reply(msg, dist_ob)
         if not shop:
             with self.lock:
                 replies = onboarding.start(self.conn, msg.wa_id, msg.profile_name, msg.channel)
