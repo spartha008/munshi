@@ -202,6 +202,8 @@ class Candidate:
 
     @property
     def margin_per_day(self) -> float:
+        if self.mrp is None or self.unit_cost is None:
+            return 0.0
         return self.velocity * max(0.0, self.mrp - self.unit_cost)
 
 

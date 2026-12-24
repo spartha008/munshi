@@ -255,3 +255,12 @@ def test_distributor_reply_routes_to_owner_instead_of_language_prompt(conn):
     assert conn.execute("SELECT COUNT(*) FROM trace WHERE shop_id=? AND tool='distributor_reply'",
                         (SHOP,)).fetchone()[0] == 1
 
+
+def test_draft_order_handles_custom_items_missing_mrp_and_cost(conn):
+    conn.execute("""INSERT INTO item (sku_id, shop_id, canonical_name, category, shelf_life_days, unit_cost, mrp, case_qty)
+                    VALUES ('9001-MOMSMAGIC', ?, 'Mom''s Magic', 'other', NULL, NULL, NULL, NULL)""", (SHOP,))
+    conn.execute("""INSERT INTO purchase (shop_id, sku_id, printed_name, qty, unit_price, received_on, status)
+                    VALUES (?, '9001-MOMSMAGIC', 'Mom''s Magic', 2, 18.0, ?, 'ok')""", (SHOP, clock.now().isoformat()))
+    res = ordering.draft_order(conn, SHOP)
+    assert isinstance(res, dict) and "lines" in res
+

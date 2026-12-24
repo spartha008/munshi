@@ -165,10 +165,11 @@ def item_state(conn, shop_id: str, item: dict, now: datetime | None = None) -> I
                 exp = est_exp
                 estimated = True
         batches.append(Batch(p["id"], p["_t"], exp, units,
-                             p["unit_price"] or item["unit_cost"], estimated_expiry=estimated))
+                             p["unit_price"] if p["unit_price"] is not None else (item["unit_cost"] or 0.0),
+                             estimated_expiry=estimated))
         left -= units
     if left > 0.0001:  # opening stock from before the first bill we saw
-        batches.append(Batch(0, start, None, left, item["unit_cost"]))
+        batches.append(Batch(0, start, None, left, item["unit_cost"] or 0.0))
     batches.sort(key=lambda b: b.received_on)
 
     ahead = 0.0
@@ -180,9 +181,11 @@ def item_state(conn, shop_id: str, item: dict, now: datetime | None = None) -> I
         ahead += b.units
 
     # Price the order at what this shop actually pays (its latest bill line), not the catalogue's seed cost.
-    paid = next((p["unit_price"] for p in reversed(buys) if p["unit_price"]), None)
+    paid = next((p["unit_price"] for p in reversed(buys) if p["unit_price"] is not None), None)
+    cost = paid if paid is not None else (item["unit_cost"] or 0.0)
+    mrp = item["mrp"] if item["mrp"] is not None else cost
     return ItemState(sku, item["canonical_name"], item["category"], item["shelf_life_days"],
-                     paid or item["unit_cost"], item["mrp"], item["case_qty"], velocity, band, observed,
+                     cost, mrp, item["case_qty"] or 1, velocity, band, observed,
                      censored, on_hand, last_check, batches, source)
 
 
